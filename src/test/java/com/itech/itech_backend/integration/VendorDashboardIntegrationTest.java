@@ -27,7 +27,8 @@ import java.util.Map;
  * Integration Tests for Vendor Dashboard Functionality
  * Tests vendor-related operations like product management, orders, analytics
  */
-//@ActiveProfiles("test")
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test")
 @AutoConfigureWebMvc
 @Transactional
 @DisplayName("Vendor Dashboard Integration Tests")

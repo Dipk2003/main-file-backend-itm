@@ -27,7 +27,7 @@ import java.util.Map;
  * Integration Tests for Authentication Controller
  * Tests all authentication-related endpoints
  */
-//@SpringBootTest
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 @AutoConfigureWebMvc
 @Transactional

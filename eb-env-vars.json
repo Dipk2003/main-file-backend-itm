@@ -1,0 +1,62 @@
+[
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "SPRING_PROFILES_ACTIVE",
+    "Value": "prod"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "SPRING_DATASOURCE_URL",
+    "Value": "jdbc:mysql://database-rds.ctqksa8y8ew7.ap-south-1.rds.amazonaws.com:3306/indianmartdb?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "SPRING_DATASOURCE_USERNAME",
+    "Value": "admin"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "SPRING_DATASOURCE_PASSWORD",
+    "Value": "Aditya9838"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "SERVER_PORT",
+    "Value": "5000"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "JWT_SECRET",
+    "Value": "your-super-secure-jwt-secret-key-for-production-minimum-512-bits-change-this-in-production"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "MAIL_HOST",
+    "Value": "smtp.gmail.com"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "MAIL_PORT",
+    "Value": "587"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "MAIL_USERNAME",
+    "Value": "dkpandeya12@gmail.com"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "MAIL_PASSWORD",
+    "Value": "twbjdcwrntqeyzrd"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "AWS_S3_BUCKET",
+    "Value": "indiantrademart-uploads-prod"
+  },
+  {
+    "Namespace": "aws:elasticbeanstalk:application:environment",
+    "OptionName": "AWS_S3_REGION",
+    "Value": "ap-south-1"
+  }
+]

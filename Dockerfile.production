@@ -1,0 +1,78 @@
+# Production Dockerfile for Indian Trade Mart Backend - AWS ECS Deployment
+
+# =============================================================================
+# Stage 1: Build the application
+# =============================================================================
+FROM maven:3.9.4-eclipse-temurin-21 as builder
+
+# Set working directory
+WORKDIR /app
+
+# Copy pom.xml and download dependencies (for better caching)
+COPY pom.xml .
+RUN mvn dependency:go-offline -B
+
+# Copy source code
+COPY src ./src
+
+# Build the application for production
+RUN mvn clean package -DskipTests -Dspring.profiles.active=production
+
+# =============================================================================
+# Stage 2: Production Runtime image
+# =============================================================================
+FROM eclipse-temurin:21-jre-jammy
+
+# Install required packages and AWS CloudWatch agent
+RUN apt-get update && apt-get install -y \
+    curl \
+    netcat-traditional \
+    wget \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install AWS CloudWatch agent
+RUN wget https://s3.amazonaws.com/amazoncloudwatch-agent/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb && \
+    dpkg -i amazon-cloudwatch-agent.deb && \
+    rm amazon-cloudwatch-agent.deb
+
+# Create application user with specific UID/GID for ECS
+RUN groupadd -g 1001 appgroup && \
+    useradd -m -u 1001 -g appgroup -s /bin/sh appuser
+
+# Set working directory
+WORKDIR /app
+
+# Create necessary directories with proper permissions
+RUN mkdir -p /app/logs /app/uploads /app/temp /opt/aws/amazon-cloudwatch-agent/logs && \
+    chown -R appuser:appgroup /app /opt/aws/amazon-cloudwatch-agent/logs
+
+# Copy the built JAR from builder stage
+COPY --from=builder --chown=appuser:appgroup /app/target/*.jar app.jar
+
+# Copy CloudWatch configuration
+COPY --chown=appuser:appgroup cloudwatch-config.json /opt/aws/amazon-cloudwatch-agent/etc/
+
+# Switch to non-root user
+USER appuser
+
+# Expose port 5000 (production port)
+EXPOSE 5000
+
+# Set production environment variables
+ENV SPRING_PROFILES_ACTIVE=production
+ENV JAVA_OPTS="-Xmx512m -Xms256m -XX:+UseG1GC -XX:G1HeapRegionSize=16m -XX:+UseContainerSupport -XX:MaxRAMPercentage=75.0 -XX:+UnlockExperimentalVMOptions -XX:+UseTransparentHugePages -XX:+AlwaysPreTouch -XX:+DisableExplicitGC -Djava.awt.headless=true -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom -Dspring.jmx.enabled=false"
+ENV SERVER_PORT=5000
+
+# Health check for ALB target group
+HEALTHCHECK --interval=30s --timeout=15s --start-period=90s --retries=3 \
+    CMD curl -f http://localhost:5000/actuator/health/readiness || exit 1
+
+# Labels for better container management
+LABEL maintainer="ITM Platform Team" \
+      version="1.0" \
+      description="Indian Trade Mart Backend - Production" \
+      component="backend-api"
+
+# Start the application
+CMD ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

@@ -25,6 +25,11 @@ spring:
     jwt:
       secret-key: test-secret-key-for-automated-testing-suite-2024
       expiration: 86400000 # 24 hours for testing
+
+# JWT Configuration (matching main application format)
+jwt:
+  secret: test-secret-key-for-automated-testing-suite-2024
+  expiration-in-ms: 86400000
       
   # Email Configuration (Mock)
   mail:

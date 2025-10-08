@@ -27,31 +27,6 @@ jobs:
   test:
     name: Test Application
     runs-on: ubuntu-latest
-    
-    services:
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_DB: test_db
-          POSTGRES_USER: test_user
-          POSTGRES_PASSWORD: test_pass
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-      
-      redis:
-        image: redis:7
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 6379:6379
 
     steps:
     - name: Checkout code
@@ -64,20 +39,24 @@ jobs:
         distribution: 'temurin'
 
     - name: Cache Maven dependencies
-      uses: actions/cache@v3
+      uses: actions/cache@v4
       with:
-        path: ~/.m2
-        key: ${{ runner.os }}-m2-${{ hashFiles('**/pom.xml') }}
-        restore-keys: ${{ runner.os }}-m2
+        path: |
+          ~/.m2/repository
+          ~/.m2/wrapper
+        key: ${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}
+        restore-keys: |
+          ${{ runner.os }}-maven-
 
     - name: Run tests
+      timeout-minutes: 15
       run: |
         mvn clean test -Dspring.profiles.active=test \
-          -Dspring.datasource.url=jdbc:postgresql://localhost:5432/test_db \
-          -Dspring.datasource.username=test_user \
-          -Dspring.datasource.password=test_pass \
-          -Dspring.redis.host=localhost \
-          -Dspring.redis.port=6379
+          -Djwt.secret=test-secret-key-for-ci-cd-pipeline-2024-github-actions \
+          -Djwt.expiration-in-ms=86400000 \
+          -Djwt.refresh-expiration-in-ms=604800000 \
+          -Dmaven.wagon.http.retryHandler.count=3 \
+          -Dmaven.wagon.httpconnectionManager.ttlSeconds=120
 
     - name: Generate test report
       uses: dorny/test-reporter@v1

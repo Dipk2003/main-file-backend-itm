@@ -119,12 +119,15 @@ public class Product {
     @Column(name = "cost_price", precision = 15, scale = 2)
     private BigDecimal costPrice; // Vendor's cost
     
+    @Builder.Default
     @Column(name = "currency", length = 3)
     private String currency = "INR";
     
+    @Builder.Default
     @Column(name = "price_includes_tax")
     private Boolean priceIncludesTax = false;
     
+    @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "pricing_type")
     private PricingType pricingType = PricingType.FIXED;
@@ -133,15 +136,19 @@ public class Product {
     // INVENTORY MANAGEMENT
     // ===============================
     
+    @Builder.Default
     @Column(name = "stock_quantity")
     private Integer stockQuantity = 0;
     
+    @Builder.Default
     @Column(name = "reserved_quantity")
     private Integer reservedQuantity = 0;
     
+    @Builder.Default
     @Column(name = "available_quantity")
     private Integer availableQuantity = 0;
     
+    @Builder.Default
     @Column(name = "minimum_order_quantity")
     private Integer minimumOrderQuantity = 1;
     
@@ -151,10 +158,12 @@ public class Product {
     @Column(name = "reorder_level")
     private Integer reorderLevel;
     
+    @Builder.Default
     @Column(name = "stock_status")
     @Enumerated(EnumType.STRING)
     private StockStatus stockStatus = StockStatus.IN_STOCK;
     
+    @Builder.Default
     @Column(name = "track_inventory")
     private Boolean trackInventory = true;
     
@@ -213,23 +222,29 @@ public class Product {
     // STATUS AND VISIBILITY
     // ===============================
     
+    @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     private ProductStatus status = ProductStatus.DRAFT;
     
+    @Builder.Default
     @Enumerated(EnumType.STRING)
     @Column(name = "visibility")
     private ProductVisibility visibility = ProductVisibility.PUBLIC;
     
+    @Builder.Default
     @Column(name = "is_featured")
     private Boolean isFeatured = false;
     
+    @Builder.Default
     @Column(name = "is_bestseller")
     private Boolean isBestseller = false;
     
+    @Builder.Default
     @Column(name = "is_new_arrival")
     private Boolean isNewArrival = false;
     
+    @Builder.Default
     @Column(name = "is_on_sale")
     private Boolean isOnSale = false;
     

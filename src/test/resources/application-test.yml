@@ -19,6 +19,10 @@ spring:
   h2:
     console:
       enabled: true
+  
+  # Flyway Configuration (disabled for tests)
+  flyway:
+    enabled: false
       
   # Test Security Configuration
   security:
@@ -30,6 +34,7 @@ spring:
 jwt:
   secret: test-secret-key-for-automated-testing-suite-2024
   expiration-in-ms: 86400000
+  refresh-expiration-in-ms: 604800000
       
   # Email Configuration (Mock)
   mail:
@@ -66,3 +71,8 @@ testing:
   integration:
     base-url: http://localhost:8080
     timeout: 30000
+
+# Disable vendor package initialization in tests
+vendor:
+  initialization:
+    enabled: false

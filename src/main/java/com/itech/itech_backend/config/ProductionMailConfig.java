@@ -7,11 +7,13 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
+import lombok.extern.slf4j.Slf4j;
 
 import java.util.Properties;
 
 @Configuration
 @Profile("production")
+@Slf4j
 public class ProductionMailConfig {
 
     @Value("${spring.mail.host:smtp.gmail.com}")
@@ -29,21 +31,32 @@ public class ProductionMailConfig {
     @Bean(name = "javaMailSender")
     @Primary
     public JavaMailSender javaMailSender() {
-        System.out.println("🚀 PRODUCTION MAIL CONFIG LOADING...");
-        System.out.println("📧 MAIL CONFIG DEBUG:");
-        System.out.println("🔧 Host: " + host);
-        System.out.println("🔧 Port: " + port);
-        System.out.println("🔧 Username: " + username);
-        System.out.println("🔧 Password provided: " + (password != null && !password.isEmpty()));
-        System.out.println("🔧 Password length: " + (password != null ? password.length() : 0));
-        System.out.println("🔧 Profile: production");
-        System.out.println("🔧 This bean should take precedence!");
+        // Read directly from environment variables first, fallback to properties
+        String envUsername = System.getenv("SMTP_USERNAME");
+        String envPassword = System.getenv("SMTP_PASSWORD");
+        
+        String finalUsername = (envUsername != null && !envUsername.trim().isEmpty()) ? envUsername : username;
+        String finalPassword = (envPassword != null && !envPassword.trim().isEmpty()) ? envPassword : password;
+        
+        log.info("🚀 PRODUCTION MAIL CONFIG LOADING...");
+        log.info("📧 MAIL CONFIG DEBUG:");
+        log.info("🔧 Host: {}", host);
+        log.info("🔧 Port: {}", port);
+        log.info("🔧 Username from @Value: {}", username);
+        log.info("🔧 Username from ENV: {}", envUsername);
+        log.info("🔧 Final Username: {}", finalUsername);
+        log.info("🔧 Password from @Value provided: {}", password != null && !password.isEmpty());
+        log.info("🔧 Password from ENV provided: {}", envPassword != null && !envPassword.isEmpty());
+        log.info("🔧 Profile: production");
+        log.info("🔧 This bean should take precedence!");
 
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
         mailSender.setHost(host);
         mailSender.setPort(port);
-        mailSender.setUsername(username);
-        mailSender.setPassword(password);
+        mailSender.setUsername(finalUsername);
+        mailSender.setPassword(finalPassword);
+        
+        log.info("✅ PRODUCTION MAIL CONFIG - JavaMailSender configured with final username: '{}'", finalUsername);
 
         Properties props = mailSender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");

@@ -16,15 +16,15 @@ public class ProductionMailConfig {
 
     @PostConstruct
     public void init() {
-        log.info("🚀 ProductionMailConfig INITIALIZED in profile: {}", System.getProperty("spring.profiles.active"));
-        log.info("📧 Environment SMTP_USERNAME: {}", System.getenv("SMTP_USERNAME"));
-        log.info("🔐 Environment SMTP_PASSWORD exists: {}", System.getenv("SMTP_PASSWORD") != null);
+        log.info("ProductionMailConfig INITIALIZED in profile: {}", System.getProperty("spring.profiles.active"));
+        log.info("Environment SMTP_USERNAME: {}", System.getenv("SMTP_USERNAME"));
+        log.info("Environment SMTP_PASSWORD exists: {}", System.getenv("SMTP_PASSWORD") != null);
     }
 
     @Bean(name = "javaMailSender")
     @Primary
     public JavaMailSender javaMailSender() {
-        log.info("🚀 CREATING CUSTOM JavaMailSender BEAN");
+        log.info("CREATING CUSTOM JavaMailSender BEAN");
         
         // Force reading from environment variables
         String envUsername = System.getenv("SMTP_USERNAME");
@@ -37,18 +37,18 @@ public class ProductionMailConfig {
         String finalUsername = (envUsername != null && !envUsername.trim().isEmpty()) ? envUsername : fallbackUsername;
         String finalPassword = (envPassword != null && !envPassword.trim().isEmpty()) ? envPassword : fallbackPassword;
         
-        log.error("📧 CRITICAL: SMTP Configuration Debug");
-        log.error("🔧 Environment SMTP_USERNAME: '{}'", envUsername);
-        log.error("🔧 Environment SMTP_PASSWORD provided: {}", envPassword != null && !envPassword.isEmpty());
-        log.error("🔧 Fallback Username: '{}'", fallbackUsername);
-        log.error("🔧 FINAL USERNAME BEING USED: '{}'", finalUsername);
-        log.error("🔧 FINAL PASSWORD PROVIDED: {}", finalPassword != null && !finalPassword.isEmpty());
+        log.error("CRITICAL: SMTP Configuration Debug");
+        log.error("Environment SMTP_USERNAME: '{}'", envUsername);
+        log.error("Environment SMTP_PASSWORD provided: {}", envPassword != null && !envPassword.isEmpty());
+        log.error("Fallback Username: '{}'", fallbackUsername);
+        log.error("FINAL USERNAME BEING USED: '{}'", finalUsername);
+        log.error("FINAL PASSWORD PROVIDED: {}", finalPassword != null && !finalPassword.isEmpty());
         
         if ("your-email@gmail.com".equals(finalUsername)) {
-            log.error("❌ CRITICAL ERROR: Using fallback email address! Environment variables not loaded!");
-            log.error("❌ This will cause authentication failure!");
+            log.error("CRITICAL ERROR: Using fallback email address! Environment variables not loaded!");
+            log.error("This will cause authentication failure!");
         } else {
-            log.info("✅ SUCCESS: Using environment variable for SMTP username");
+            log.info("SUCCESS: Using environment variable for SMTP username");
         }
 
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
@@ -72,7 +72,7 @@ public class ProductionMailConfig {
         props.put("mail.smtp.ssl.trust", "smtp.gmail.com");
         props.put("mail.smtp.ssl.checkserveridentity", "true");
         
-        log.error("✅ CUSTOM JavaMailSender CREATED with username: '{}'", finalUsername);
+        log.error("CUSTOM JavaMailSender CREATED with username: '{}'", finalUsername);
         return mailSender;
     }
 }

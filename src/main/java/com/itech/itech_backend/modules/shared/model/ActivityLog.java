@@ -22,6 +22,9 @@ public class ActivityLog {
     @ManyToOne
     @JoinColumn(name = "admin_id", nullable = false)
     private Admins admin;
+    
+    @Column(length = 255)
+    private String userEmail;
 
     @Column(nullable = false)
     private String action;

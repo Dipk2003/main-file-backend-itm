@@ -65,6 +65,10 @@ public class User {
     @Column(length = 100)
     @Builder.Default
     private String country = "India";
+    
+    @Column(name = "must_change_password", nullable = false, columnDefinition = "BOOLEAN DEFAULT FALSE")
+    @Builder.Default
+    private Boolean mustChangePassword = false;
 
     @Column(name = "created_at", nullable = false, updatable = false)
     @Builder.Default
@@ -80,7 +84,7 @@ public class User {
     
     // Enums
     public enum UserRole {
-        BUYER, SELLER, ADMIN, SUPPORT, CTO, DATA_ENTRY
+        BUYER, SELLER, ADMIN, SUPPORT, CTO, DATA_ENTRY, HR_MANAGER
     }
     
     // Helper methods

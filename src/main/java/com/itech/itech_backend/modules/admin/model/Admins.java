@@ -55,6 +55,12 @@ public class Admins {
     
     @Builder.Default
     private boolean isActive = true;
+    
+    @Builder.Default
+    private boolean active = true;
+    
+    @Builder.Default
+    private boolean mustChangePassword = false;
 
     @Builder.Default
     private LocalDateTime createdAt = LocalDateTime.now();

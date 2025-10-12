@@ -39,24 +39,22 @@ WORKDIR /app
 RUN mkdir -p /app/logs /app/uploads && \
     chown -R appuser:appuser /app
 
-# Copy the built JAR from builder stage and startup script
+# Copy the built JAR from builder stage
 COPY --from=builder /app/target/*.jar app.jar
-COPY render-start.sh render-start.sh
 
-# Make startup script executable and switch to non-root user
-RUN chmod +x render-start.sh
+# Switch to non-root user
 USER appuser
 
 # Expose port - Render assigns PORT dynamically
 EXPOSE 8080
 
-# Set environment variables optimized for Render free tier
-ENV SPRING_PROFILES_ACTIVE=minimal
-ENV JAVA_OPTS="-Xmx200m -Xms32m -XX:+UseSerialGC -XX:MaxDirectMemorySize=32m -XX:MaxMetaspaceSize=128m -XX:CompressedClassSpaceSize=32m -XX:ReservedCodeCacheSize=32m -XX:+UseCompressedOops -XX:+UseCompressedClassPointers -Djava.awt.headless=true -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -Dspring.jmx.enabled=false -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom"
+# Set environment variables optimized for Render deployment
+ENV SPRING_PROFILES_ACTIVE=production
+ENV JAVA_OPTS="-Xmx400m -Xms64m -XX:+UseG1GC -XX:MaxDirectMemorySize=64m -XX:MaxMetaspaceSize=256m -XX:CompressedClassSpaceSize=64m -XX:ReservedCodeCacheSize=64m -XX:+UseCompressedOops -XX:+UseCompressedClassPointers -Djava.awt.headless=true -XX:+TieredCompilation -XX:TieredStopAtLevel=1 -Dspring.jmx.enabled=false -Dfile.encoding=UTF-8 -Djava.security.egd=file:/dev/./urandom"
 
-# Health check using PORT environment variable
+# Health check using SERVER_PORT environment variable
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
-    CMD curl -f http://localhost:${PORT:-8080}/actuator/health || exit 1
+    CMD curl -f http://localhost:8080/api/health || exit 1
 
-# Use the optimized startup script for Render deployment
-CMD ["./render-start.sh"]
+# Run Java application directly
+CMD ["sh", "-c", "exec java $JAVA_OPTS -Dserver.port=8080 -Dserver.address=0.0.0.0 -Dspring.profiles.active=production -jar app.jar"]

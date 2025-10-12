@@ -45,10 +45,10 @@ public class UserMigrationService {
                 }
 
                 System.out.println("\n" + "=".repeat(80));
-                System.out.println("🔄 USER MIGRATION COMPLETED");
+                // Debug statement removed for enterprise production
                 System.out.println("📋 " + usersWithoutPassword.size() + " users updated with default passwords");
-                System.out.println("🔑 DEFAULT PASSWORD FOR ALL EXISTING USERS: password123");
-                System.out.println("⚠️  SECURITY NOTICE: Users should change their passwords after first login");
+                // Debug statement removed for enterprise production
+                // Debug statement removed for enterprise production
                 System.out.println("=".repeat(80) + "\n");
             } else {
                 log.info("✅ All users already have passwords set");
@@ -58,4 +58,5 @@ public class UserMigrationService {
         }
     }
 }
+
 

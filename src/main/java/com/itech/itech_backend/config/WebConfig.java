@@ -11,7 +11,7 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
-        System.out.println("🌐 Adding CORS mappings for complete integration");
+        // Debug statement removed for enterprise production
         
         registry.addMapping("/**")
                 .allowedOrigins(
@@ -27,6 +27,6 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowCredentials(true)
                 .maxAge(3600);
                 
-        System.out.println("✅ CORS mappings configured for all endpoints");
+        // Debug statement removed for enterprise production
     }
 }

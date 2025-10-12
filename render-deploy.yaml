@@ -1,0 +1,180 @@
+# =============================================================================
+# IndianTradeMart - Complete Render Deployment Configuration
+# =============================================================================
+# Optimized for production deployment with database and Redis integration
+
+services:
+  # Main Spring Boot Backend Application
+  - type: web
+    name: indiantrademart-backend
+    runtime: docker
+    repo: https://github.com/Dipk2003/indiantradebackend.git
+    branch: main
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    
+    # Resource allocation - Starter plan for production
+    plan: starter  # $7/month - 512MB RAM, 0.5 CPU
+    region: oregon  # Choose: oregon, frankfurt, singapore
+    
+    # Environment variables for production deployment
+    envVars:
+      # =================================================================
+      # SERVER CONFIGURATION (Critical for Render)
+      # =================================================================
+      - key: PORT
+        value: 10000  # Render's default internal port
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      - key: SERVER_ADDRESS
+        value: 0.0.0.0
+        
+      # =================================================================
+      # DATABASE CONFIGURATION (PostgreSQL on Render)
+      # =================================================================
+      - key: SPRING_DATASOURCE_URL
+        fromDatabase:
+          name: indiantrademart-db
+          property: connectionString
+      - key: SPRING_DATASOURCE_USERNAME
+        fromDatabase:
+          name: indiantrademart-db
+          property: user
+      - key: SPRING_DATASOURCE_PASSWORD
+        fromDatabase:
+          name: indiantrademart-db
+          property: password
+      - key: SPRING_JPA_DATABASE_PLATFORM
+        value: org.hibernate.dialect.PostgreSQLDialect
+      - key: SPRING_JPA_HIBERNATE_DDL_AUTO
+        value: update
+      - key: SPRING_JPA_SHOW_SQL
+        value: false
+        
+      # =================================================================
+      # REDIS CONFIGURATION (Redis Cloud or external)
+      # =================================================================
+      - key: SPRING_REDIS_HOST
+        sync: false  # Set in Render Dashboard
+      - key: SPRING_REDIS_PORT
+        value: 6379
+      - key: SPRING_REDIS_PASSWORD
+        sync: false  # Set in Render Dashboard
+      - key: SPRING_REDIS_TIMEOUT
+        value: 2000ms
+        
+      # =================================================================
+      # JWT SECURITY CONFIGURATION
+      # =================================================================
+      - key: JWT_SECRET
+        generateValue: true  # Auto-generate secure secret
+      - key: JWT_EXPIRATION
+        value: 86400000  # 24 hours in milliseconds
+        
+      # =================================================================
+      # CORS CONFIGURATION (Frontend Integration)
+      # =================================================================
+      - key: CORS_ALLOWED_ORIGINS
+        value: "https://indiantrademart.vercel.app,https://admin-indiantrademart.vercel.app,http://localhost:3000,http://localhost:3001"
+      - key: CORS_ALLOWED_METHODS
+        value: "GET,POST,PUT,DELETE,OPTIONS,PATCH"
+      - key: CORS_ALLOWED_HEADERS
+        value: "*"
+        
+      # =================================================================
+      # EMAIL CONFIGURATION (Gmail SMTP)
+      # =================================================================
+      - key: SPRING_MAIL_HOST
+        value: smtp.gmail.com
+      - key: SPRING_MAIL_PORT
+        value: 587
+      - key: SPRING_MAIL_USERNAME
+        sync: false  # Your Gmail address
+      - key: SPRING_MAIL_PASSWORD
+        sync: false  # Gmail App Password
+      - key: SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH
+        value: true
+      - key: SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE
+        value: true
+        
+      # =================================================================
+      # RAZORPAY PAYMENT GATEWAY
+      # =================================================================
+      - key: RAZORPAY_KEY_ID
+        sync: false  # Your Razorpay Key ID
+      - key: RAZORPAY_KEY_SECRET
+        sync: false  # Your Razorpay Key Secret
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false  # Your Razorpay Webhook Secret
+        
+      # =================================================================
+      # FILE UPLOAD CONFIGURATION (Cloudinary/AWS S3)
+      # =================================================================
+      - key: CLOUDINARY_URL
+        sync: false  # Your Cloudinary URL
+      - key: SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE
+        value: 10MB
+      - key: SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE
+        value: 10MB
+        
+      # =================================================================
+      # LOGGING CONFIGURATION
+      # =================================================================
+      - key: LOGGING_LEVEL_COM_ITECH
+        value: INFO
+      - key: LOGGING_LEVEL_ORG_SPRINGFRAMEWORK_SECURITY
+        value: WARN
+      - key: LOGGING_PATTERN_CONSOLE
+        value: "%d{yyyy-MM-dd HH:mm:ss} [%thread] %-5level %logger{36} - %msg%n"
+        
+      # =================================================================
+      # PERFORMANCE OPTIMIZATIONS
+      # =================================================================
+      - key: SPRING_JPA_PROPERTIES_HIBERNATE_JDBC_BATCH_SIZE
+        value: 20
+      - key: SPRING_JPA_PROPERTIES_HIBERNATE_ORDER_INSERTS
+        value: true
+      - key: SPRING_JPA_PROPERTIES_HIBERNATE_ORDER_UPDATES
+        value: true
+      - key: SPRING_JPA_PROPERTIES_HIBERNATE_JDBC_BATCH_VERSIONED_DATA
+        value: true
+        
+    # Health check configuration
+    healthCheckPath: /actuator/health
+    
+    # Deployment configuration
+    numInstances: 1
+    maxSurge: 1
+    maxUnavailable: 0
+    autoDeploy: true
+    
+    # Custom build and start commands
+    buildCommand: echo "Building via Dockerfile with Maven optimization"
+    
+    # Route configuration for API
+    routes:
+      - type: redirect
+        source: /
+        destination: /actuator/health
+        permanent: false
+
+# =============================================================================
+# DATABASE CONFIGURATION (PostgreSQL)
+# =============================================================================
+databases:
+  - name: indiantrademart-db
+    databaseName: indiantrademart
+    user: indiantrademart_user
+    plan: starter  # $7/month - 256MB RAM, 1GB storage
+    region: oregon  # Same as web service
+    
+    # Database initialization
+    postgresMajorVersion: 15
+
+# =============================================================================
+# REDIS CONFIGURATION (External Redis Cloud)
+# =============================================================================
+# Note: Render Redis is expensive, better to use Redis Cloud free tier
+# Add these to your environment variables:
+# SPRING_REDIS_HOST: <redis-cloud-endpoint>
+# SPRING_REDIS_PASSWORD: <redis-cloud-password>

@@ -1,0 +1,43 @@
+{
+  "family": "production-backend",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "256",
+  "memory": "1024",
+  "executionRoleArn": "arn:aws:iam::751424449050:role/ecsTaskExecutionRole",
+  "containerDefinitions": [
+    {
+      "name": "production-backend",
+      "image": "751424449050.dkr.ecr.ap-south-1.amazonaws.com/production-backend:security-fixed-v6",
+      "portMappings": [
+        {
+          "containerPort": 8080,
+          "protocol": "tcp"
+        }
+      ],
+      "essential": true,
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/production-backend",
+          "awslogs-region": "ap-south-1",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "environment": [
+        {
+          "name": "SPRING_PROFILES_ACTIVE",
+          "value": "production"
+        },
+        {
+          "name": "SERVER_PORT",
+          "value": "8080"
+        },
+        {
+          "name": "JAVA_OPTS",
+          "value": "-Xmx800m -Xms128m -XX:+UseG1GC -XX:+UseStringDeduplication"
+        }
+      ]
+    }
+  ]
+}

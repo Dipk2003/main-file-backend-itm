@@ -1,0 +1,764 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'IndianTradeMart Monitoring and Observability - CloudWatch Dashboards, Alarms, Log Aggregation, and Health Checks'
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Environment name
+    
+  ProjectName:
+    Type: String
+    Default: indiantrademart
+    Description: Project name for resource naming
+    
+  ECSClusterName:
+    Type: String
+    Description: Name of the ECS cluster
+    
+  ECSServiceName:
+    Type: String
+    Description: Name of the ECS service
+    
+  LoadBalancerArn:
+    Type: String
+    Description: ARN of the Application Load Balancer
+    
+  TargetGroupArn:
+    Type: String
+    Description: ARN of the ALB Target Group
+    
+  DatabaseIdentifier:
+    Type: String
+    Description: RDS database identifier
+    
+  RedisClusterName:
+    Type: String
+    Description: ElastiCache Redis cluster name
+    
+  NotificationEmail:
+    Type: String
+    Description: Email address for alerts and notifications
+    
+  SlackWebhookUrl:
+    Type: String
+    Description: Slack webhook URL for notifications
+    Default: ""
+    NoEcho: true
+
+Resources:
+  # =============================================================================
+  # SNS Topics for Alerts
+  # =============================================================================
+  CriticalAlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${Environment}-critical-alerts'
+      DisplayName: Critical Alerts for IndianTradeMart
+      KmsMasterKeyId: alias/aws/sns
+
+  WarningAlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${Environment}-warning-alerts'
+      DisplayName: Warning Alerts for IndianTradeMart
+      KmsMasterKeyId: alias/aws/sns
+
+  InfoAlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${Environment}-info-alerts'
+      DisplayName: Info Alerts for IndianTradeMart
+      KmsMasterKeyId: alias/aws/sns
+
+  # Email Subscriptions
+  CriticalEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      Protocol: email
+      TopicArn: !Ref CriticalAlarmTopic
+      Endpoint: !Ref NotificationEmail
+
+  WarningEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      Protocol: email
+      TopicArn: !Ref WarningAlarmTopic
+      Endpoint: !Ref NotificationEmail
+
+  # Slack Integration Lambda
+  SlackNotificationFunction:
+    Type: AWS::Lambda::Function
+    Condition: HasSlackWebhook
+    Properties:
+      FunctionName: !Sub '${ProjectName}-${Environment}-slack-notification'
+      Runtime: python3.9
+      Handler: index.lambda_handler
+      Role: !GetAtt SlackNotificationRole.Arn
+      Environment:
+        Variables:
+          SLACK_WEBHOOK_URL: !Ref SlackWebhookUrl
+          ENVIRONMENT: !Ref Environment
+      Code:
+        ZipFile: |
+          import json
+          import urllib3
+          import os
+          
+          def lambda_handler(event, context):
+              webhook_url = os.environ['SLACK_WEBHOOK_URL']
+              environment = os.environ['ENVIRONMENT']
+              
+              http = urllib3.PoolManager()
+              
+              # Parse SNS message
+              message = json.loads(event['Records'][0]['Sns']['Message'])
+              alarm_name = message.get('AlarmName', 'Unknown')
+              new_state = message.get('NewStateValue', 'Unknown')
+              reason = message.get('NewStateReason', 'No reason provided')
+              
+              # Determine color and emoji based on alarm state
+              if new_state == 'ALARM':
+                  color = '#FF0000'  # Red
+                  emoji = '🚨'
+              elif new_state == 'OK':
+                  color = '#00FF00'  # Green
+                  emoji = '✅'
+              else:
+                  color = '#FFA500'  # Orange
+                  emoji = '⚠️'
+              
+              slack_message = {
+                  'attachments': [{
+                      'color': color,
+                      'title': f'{emoji} {alarm_name}',
+                      'fields': [
+                          {
+                              'title': 'Environment',
+                              'value': environment.upper(),
+                              'short': True
+                          },
+                          {
+                              'title': 'State',
+                              'value': new_state,
+                              'short': True
+                          },
+                          {
+                              'title': 'Reason',
+                              'value': reason,
+                              'short': False
+                          }
+                      ],
+                      'timestamp': int(message.get('StateChangeTime', ''))
+                  }]
+              }
+              
+              encoded_msg = json.dumps(slack_message).encode('utf-8')
+              resp = http.request('POST', webhook_url, body=encoded_msg, headers={'Content-Type': 'application/json'})
+              
+              return {
+                  'statusCode': 200,
+                  'body': json.dumps('Message sent to Slack')
+              }
+
+  SlackNotificationRole:
+    Type: AWS::IAM::Role
+    Condition: HasSlackWebhook
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  SlackSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasSlackWebhook
+    Properties:
+      Protocol: lambda
+      TopicArn: !Ref CriticalAlarmTopic
+      Endpoint: !GetAtt SlackNotificationFunction.Arn
+
+  SlackLambdaPermission:
+    Type: AWS::Lambda::Permission
+    Condition: HasSlackWebhook
+    Properties:
+      FunctionName: !Ref SlackNotificationFunction
+      Action: lambda:InvokeFunction
+      Principal: sns.amazonaws.com
+      SourceArn: !Ref CriticalAlarmTopic
+
+  # =============================================================================
+  # Application Health Monitoring
+  # =============================================================================
+  ApplicationHealthAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-application-health'
+      AlarmDescription: Monitor application health endpoint
+      MetricName: HealthyHostCount
+      Namespace: AWS/ApplicationELB
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      Dimensions:
+        - Name: TargetGroup
+          Value: !GetAtt TargetGroupArn
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancerArn
+      AlarmActions:
+        - !Ref CriticalAlarmTopic
+      OKActions:
+        - !Ref CriticalAlarmTopic
+      TreatMissingData: breaching
+
+  ApplicationResponseTimeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-high-response-time'
+      AlarmDescription: Alert when application response time is high
+      MetricName: TargetResponseTime
+      Namespace: AWS/ApplicationELB
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 2  # 2 seconds
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancerArn
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  ApplicationErrorRateAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-high-error-rate'
+      AlarmDescription: Alert when application error rate is high
+      MetricName: HTTPCode_Target_5XX_Count
+      Namespace: AWS/ApplicationELB
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !GetAtt LoadBalancerArn
+      AlarmActions:
+        - !Ref CriticalAlarmTopic
+      TreatMissingData: notBreaching
+
+  # =============================================================================
+  # ECS Service Monitoring
+  # =============================================================================
+  ECSServiceCPUAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-ecs-high-cpu'
+      AlarmDescription: ECS service CPU utilization is high
+      MetricName: CPUUtilization
+      Namespace: AWS/ECS
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: ServiceName
+          Value: !Ref ECSServiceName
+        - Name: ClusterName
+          Value: !Ref ECSClusterName
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  ECSServiceMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-ecs-high-memory'
+      AlarmDescription: ECS service memory utilization is high
+      MetricName: MemoryUtilization
+      Namespace: AWS/ECS
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: ServiceName
+          Value: !Ref ECSServiceName
+        - Name: ClusterName
+          Value: !Ref ECSClusterName
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  ECSServiceRunningTasksAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-ecs-no-running-tasks'
+      AlarmDescription: No running tasks in ECS service
+      MetricName: RunningTaskCount
+      Namespace: AWS/ECS
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      Dimensions:
+        - Name: ServiceName
+          Value: !Ref ECSServiceName
+        - Name: ClusterName
+          Value: !Ref ECSClusterName
+      AlarmActions:
+        - !Ref CriticalAlarmTopic
+      TreatMissingData: breaching
+
+  # =============================================================================
+  # Database Monitoring
+  # =============================================================================
+  DatabaseCPUAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-db-high-cpu'
+      AlarmDescription: Database CPU utilization is high
+      MetricName: CPUUtilization
+      Namespace: AWS/RDS
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref DatabaseIdentifier
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  DatabaseConnectionsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-db-high-connections'
+      AlarmDescription: Database connection count is high
+      MetricName: DatabaseConnections
+      Namespace: AWS/RDS
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: !If [IsProduction, 80, 40]
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref DatabaseIdentifier
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  DatabaseFreeStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-db-low-storage'
+      AlarmDescription: Database free storage space is low
+      MetricName: FreeStorageSpace
+      Namespace: AWS/RDS
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 2147483648  # 2GB in bytes
+      ComparisonOperator: LessThanThreshold
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref DatabaseIdentifier
+      AlarmActions:
+        - !Ref CriticalAlarmTopic
+      TreatMissingData: breaching
+
+  # =============================================================================
+  # Redis Monitoring
+  # =============================================================================
+  RedisCPUAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-redis-high-cpu'
+      AlarmDescription: Redis CPU utilization is high
+      MetricName: CPUUtilization
+      Namespace: AWS/ElastiCache
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: CacheClusterId
+          Value: !Sub '${RedisClusterName}-001'
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  RedisMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-redis-high-memory'
+      AlarmDescription: Redis memory utilization is high
+      MetricName: DatabaseMemoryUsagePercentage
+      Namespace: AWS/ElastiCache
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: CacheClusterId
+          Value: !Sub '${RedisClusterName}-001'
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  # =============================================================================
+  # Log Groups and Log Insights Queries
+  # =============================================================================
+  ApplicationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/ecs/${ProjectName}-${Environment}'
+      RetentionInDays: !If [IsProduction, 30, 7]
+      KmsKeyId: !Ref LogsKMSKey
+
+  LogsKMSKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: KMS key for encrypting log data
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: Enable IAM User Permissions
+            Effect: Allow
+            Principal:
+              AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: Allow CloudWatch Logs
+            Effect: Allow
+            Principal:
+              Service: !Sub 'logs.${AWS::Region}.amazonaws.com'
+            Action:
+              - kms:Encrypt
+              - kms:Decrypt
+              - kms:ReEncrypt*
+              - kms:GenerateDataKey*
+              - kms:DescribeKey
+            Resource: '*'
+
+  LogsKMSKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/${ProjectName}-${Environment}-logs'
+      TargetKeyId: !Ref LogsKMSKey
+
+  # Log Metric Filters
+  ErrorLogMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApplicationLogGroup
+      FilterPattern: 'ERROR'
+      MetricTransformations:
+        - MetricNamespace: !Sub '${ProjectName}/${Environment}'
+          MetricName: ErrorCount
+          MetricValue: '1'
+          DefaultValue: 0
+
+  ExceptionLogMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref ApplicationLogGroup
+      FilterPattern: 'Exception'
+      MetricTransformations:
+        - MetricNamespace: !Sub '${ProjectName}/${Environment}'
+          MetricName: ExceptionCount
+          MetricValue: '1'
+          DefaultValue: 0
+
+  # Custom Metric Alarms
+  ErrorCountAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-high-error-count'
+      AlarmDescription: High number of ERROR logs detected
+      MetricName: ErrorCount
+      Namespace: !Sub '${ProjectName}/${Environment}'
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref WarningAlarmTopic
+      TreatMissingData: notBreaching
+
+  # =============================================================================
+  # Comprehensive Dashboard
+  # =============================================================================
+  MainDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${ProjectName}-${Environment}-overview'
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/ApplicationELB", "RequestCount", "LoadBalancer", "${LoadBalancerArn}" ],
+                  [ ".", "TargetResponseTime", ".", "." ],
+                  [ ".", "HTTPCode_Target_2XX_Count", ".", "." ],
+                  [ ".", "HTTPCode_Target_4XX_Count", ".", "." ],
+                  [ ".", "HTTPCode_Target_5XX_Count", ".", "." ]
+                ],
+                "period": 300,
+                "stat": "Sum",
+                "region": "${AWS::Region}",
+                "title": "ALB Metrics"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/ECS", "CPUUtilization", "ServiceName", "${ECSServiceName}", "ClusterName", "${ECSClusterName}" ],
+                  [ ".", "MemoryUtilization", ".", ".", ".", "." ],
+                  [ ".", "RunningTaskCount", ".", ".", ".", "." ]
+                ],
+                "period": 300,
+                "stat": "Average",
+                "region": "${AWS::Region}",
+                "title": "ECS Service Metrics"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16,
+              "y": 0,
+              "width": 8,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${DatabaseIdentifier}" ],
+                  [ ".", "DatabaseConnections", ".", "." ],
+                  [ ".", "FreeStorageSpace", ".", "." ]
+                ],
+                "period": 300,
+                "stat": "Average",
+                "region": "${AWS::Region}",
+                "title": "RDS Metrics"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 6,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/ElastiCache", "CPUUtilization", "CacheClusterId", "${RedisClusterName}-001" ],
+                  [ ".", "DatabaseMemoryUsagePercentage", ".", "." ]
+                ],
+                "period": 300,
+                "stat": "Average",
+                "region": "${AWS::Region}",
+                "title": "Redis Metrics"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 6,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "${ProjectName}/${Environment}", "ErrorCount" ],
+                  [ ".", "ExceptionCount" ]
+                ],
+                "period": 300,
+                "stat": "Sum",
+                "region": "${AWS::Region}",
+                "title": "Application Errors"
+              }
+            },
+            {
+              "type": "log",
+              "x": 0,
+              "y": 12,
+              "width": 24,
+              "height": 6,
+              "properties": {
+                "query": "SOURCE '/ecs/${ProjectName}-${Environment}'\n| fields @timestamp, @message\n| filter @message like /ERROR/\n| sort @timestamp desc\n| limit 20",
+                "region": "${AWS::Region}",
+                "title": "Recent Errors",
+                "view": "table"
+              }
+            }
+          ]
+        }
+
+  # =============================================================================
+  # Health Check Function
+  # =============================================================================
+  HealthCheckFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-${Environment}-health-check'
+      Runtime: python3.9
+      Handler: index.lambda_handler
+      Role: !GetAtt HealthCheckRole.Arn
+      Environment:
+        Variables:
+          HEALTH_CHECK_URL: !Sub 'http://${LoadBalancerArn}/actuator/health'
+          SNS_TOPIC_ARN: !Ref CriticalAlarmTopic
+      Code:
+        ZipFile: |
+          import json
+          import urllib3
+          import boto3
+          import os
+          
+          def lambda_handler(event, context):
+              health_url = os.environ['HEALTH_CHECK_URL']
+              sns_topic = os.environ['SNS_TOPIC_ARN']
+              
+              http = urllib3.PoolManager()
+              sns = boto3.client('sns')
+              
+              try:
+                  response = http.request('GET', health_url, timeout=30)
+                  
+                  if response.status == 200:
+                      health_data = json.loads(response.data.decode('utf-8'))
+                      
+                      if health_data.get('status') != 'UP':
+                          # Send alert
+                          sns.publish(
+                              TopicArn=sns_topic,
+                              Subject='Application Health Check Failed',
+                              Message=f'Health check returned: {json.dumps(health_data)}'
+                          )
+                          return {
+                              'statusCode': 500,
+                              'body': json.dumps('Health check failed')
+                          }
+                  else:
+                      # Send alert for non-200 status
+                      sns.publish(
+                          TopicArn=sns_topic,
+                          Subject='Application Health Check Failed',
+                          Message=f'Health check returned status: {response.status}'
+                      )
+                      return {
+                          'statusCode': response.status,
+                          'body': json.dumps(f'Health check failed with status {response.status}')
+                      }
+                      
+              except Exception as e:
+                  # Send alert for exception
+                  sns.publish(
+                      TopicArn=sns_topic,
+                      Subject='Application Health Check Failed',
+                      Message=f'Health check exception: {str(e)}'
+                  )
+                  return {
+                      'statusCode': 500,
+                      'body': json.dumps(f'Health check exception: {str(e)}')
+                  }
+              
+              return {
+                  'statusCode': 200,
+                  'body': json.dumps('Health check passed')
+              }
+
+  HealthCheckRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: SNSPublish
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource: !Ref CriticalAlarmTopic
+
+  HealthCheckSchedule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Trigger health check every 5 minutes
+      ScheduleExpression: rate(5 minutes)
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt HealthCheckFunction.Arn
+          Id: HealthCheckTarget
+
+  HealthCheckPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref HealthCheckFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt HealthCheckSchedule.Arn
+
+Conditions:
+  IsProduction: !Equals [!Ref Environment, prod]
+  HasSlackWebhook: !Not [!Equals [!Ref SlackWebhookUrl, '']]
+
+Outputs:
+  DashboardURL:
+    Description: CloudWatch Dashboard URL
+    Value: !Sub 'https://console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${ProjectName}-${Environment}-overview'
+    Export:
+      Name: !Sub '${AWS::StackName}-Dashboard-URL'
+
+  CriticalAlarmTopicArn:
+    Description: SNS Topic ARN for critical alerts
+    Value: !Ref CriticalAlarmTopic
+    Export:
+      Name: !Sub '${AWS::StackName}-Critical-Topic'
+
+  WarningAlarmTopicArn:
+    Description: SNS Topic ARN for warning alerts
+    Value: !Ref WarningAlarmTopic
+    Export:
+      Name: !Sub '${AWS::StackName}-Warning-Topic'
+
+  LogGroupName:
+    Description: CloudWatch Log Group Name
+    Value: !Ref ApplicationLogGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-LogGroup'

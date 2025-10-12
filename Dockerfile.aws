@@ -1,0 +1,113 @@
+# ================================
+# Multi-stage Docker build for Spring Boot Backend
+# Optimized for AWS ECS/EKS production deployment
+# ================================
+
+# Stage 1: Build stage with Maven
+FROM maven:3.9.4-eclipse-temurin-17 AS builder
+
+# Install required build tools
+RUN apt-get update && apt-get install -y \
+    curl \
+    git \
+    && rm -rf /var/lib/apt/lists/*
+
+# Set working directory
+WORKDIR /app
+
+# Copy Maven configuration files first (for better layer caching)
+COPY pom.xml .
+COPY .mvn/ .mvn/
+COPY mvnw .
+
+# Download dependencies (cached layer)
+RUN mvn dependency:go-offline -B
+
+# Copy source code
+COPY src/ ./src/
+
+# Build the application with production profile and optimizations
+RUN mvn clean package -DskipTests \
+    -Dspring.profiles.active=prod \
+    -Dmaven.compiler.source=17 \
+    -Dmaven.compiler.target=17 \
+    && ls -la target/ \
+    && mv target/*.jar app.jar
+
+# Stage 2: Production runtime with optimized JRE
+FROM eclipse-temurin:17-jre-jammy AS runner
+
+# Install essential tools for AWS environment
+RUN apt-get update && apt-get install -y \
+    curl \
+    netcat-traditional \
+    telnet \
+    dnsutils \
+    && rm -rf /var/lib/apt/lists/* \
+    && apt-get clean
+
+# Create application user for security
+RUN groupadd -r appuser && useradd -r -g appuser -u 1001 appuser
+
+# Set working directory
+WORKDIR /app
+
+# Create necessary directories with proper permissions
+RUN mkdir -p /app/logs /app/config /app/uploads /app/temp \
+    && chown -R appuser:appuser /app
+
+# Copy the built JAR from builder stage
+COPY --from=builder --chown=appuser:appuser /app/app.jar ./app.jar
+
+# Copy configuration files if they exist
+COPY --chown=appuser:appuser application*.yml ./config/ 2>/dev/null || true
+COPY --chown=appuser:appuser application*.properties ./config/ 2>/dev/null || true
+
+# Switch to non-root user
+USER appuser
+
+# Expose application port (default Spring Boot port)
+EXPOSE 8080
+
+# Environment variables optimized for AWS production
+ENV JAVA_OPTS="-server \
+    -Xms512m \
+    -Xmx1536m \
+    -XX:+UseG1GC \
+    -XX:MaxGCPauseMillis=200 \
+    -XX:+UseStringDeduplication \
+    -XX:+OptimizeStringConcat \
+    -XX:+UseCompressedOops \
+    -XX:+UseCompressedClassPointers \
+    -Djava.awt.headless=true \
+    -Dfile.encoding=UTF-8 \
+    -Djava.security.egd=file:/dev/./urandom \
+    -XX:+HeapDumpOnOutOfMemoryError \
+    -XX:HeapDumpPath=/app/logs/"
+
+ENV SPRING_PROFILES_ACTIVE=prod
+ENV SERVER_PORT=8080
+ENV LOGGING_LEVEL_ROOT=INFO
+ENV LOGGING_LEVEL_COM_ITECH=INFO
+
+# AWS-specific environment variables (will be overridden by ECS/EKS)
+ENV AWS_REGION=us-east-1
+ENV SPRING_CLOUD_AWS_REGION_STATIC=${AWS_REGION}
+ENV SPRING_CLOUD_AWS_REGION_AUTO=false
+
+# Health check optimized for ALB/ELB
+HEALTHCHECK --interval=30s --timeout=15s --start-period=90s --retries=3 \
+    CMD curl -f -s http://localhost:8080/actuator/health/readiness || exit 1
+
+# Graceful shutdown signal handling
+STOPSIGNAL SIGTERM
+
+# Start the application with optimized settings
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]
+
+# Labels for container management
+LABEL maintainer="ITM Backend Team"
+LABEL version="1.0"
+LABEL description="Indian Trade Mart Backend - AWS Production"
+LABEL aws.ecs.capability.task-role-arn=""
+LABEL aws.ecs.capability.execution-role-arn=""

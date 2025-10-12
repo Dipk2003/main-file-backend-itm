@@ -3,6 +3,7 @@ package com.itech.itech_backend.config;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Primary;
 import org.springframework.context.annotation.Profile;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
@@ -25,13 +26,18 @@ public class ProductionMailConfig {
     @Value("${spring.mail.password}")
     private String password;
 
-    @Bean
+    @Bean(name = "javaMailSender")
+    @Primary
     public JavaMailSender javaMailSender() {
-        System.out.println("🔧 PRODUCTION MAIL CONFIG - Creating JavaMailSender");
-        System.out.println("Host: " + host);
-        System.out.println("Port: " + port);
-        System.out.println("Username: " + username);
-        System.out.println("Password provided: " + (password != null && !password.isEmpty()));
+        System.out.println("🚀 PRODUCTION MAIL CONFIG LOADING...");
+        System.out.println("📧 MAIL CONFIG DEBUG:");
+        System.out.println("🔧 Host: " + host);
+        System.out.println("🔧 Port: " + port);
+        System.out.println("🔧 Username: " + username);
+        System.out.println("🔧 Password provided: " + (password != null && !password.isEmpty()));
+        System.out.println("🔧 Password length: " + (password != null ? password.length() : 0));
+        System.out.println("🔧 Profile: production");
+        System.out.println("🔧 This bean should take precedence!");
 
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
         mailSender.setHost(host);
@@ -56,7 +62,8 @@ public class ProductionMailConfig {
         props.put("mail.smtp.ssl.trust", "smtp.gmail.com");
         props.put("mail.smtp.ssl.checkserveridentity", "true");
 
-        System.out.println("✅ JavaMailSender configured for production");
+        // Debug statement removed for enterprise production
         return mailSender;
     }
 }
+

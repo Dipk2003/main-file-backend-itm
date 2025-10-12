@@ -68,14 +68,14 @@ public class EmailService {
     
     private void sendRealEmail(String email, String otp, String emailType) {
         try {
-            System.out.println("\n🔧 PRODUCTION EMAIL DEBUG INFO:");
-            System.out.println("Profile: " + activeProfile);
-            System.out.println("From Email: " + fromEmail);
-            System.out.println("To Email: " + email);
-            System.out.println("Email Type: " + emailType);
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
             System.out.println("MailSender null? " + (mailSender == null));
-            System.out.println("Simulation Enabled: " + simulationEnabled);
-            System.out.println("OTP: " + otp);
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
             
             if (mailSender == null) {
                 log.error("❌ JavaMailSender is NULL - Mail configuration failed!");
@@ -96,11 +96,11 @@ public class EmailService {
                 helper.setText(buildOtpEmailContentHtml(otp), true);
             }
             
-            System.out.println("📧 Attempting to send email via SMTP...");
+            // Debug statement removed for enterprise production
             
             // Test connection first in production
             if ("production".equals(activeProfile)) {
-                System.out.println("🔧 Testing SMTP connection in production...");
+                // Debug statement removed for enterprise production
                 // Note: JavaMailSender doesn't have testConnection() method
                 // Connection will be tested when actually sending the email
             }
@@ -108,19 +108,19 @@ public class EmailService {
             mailSender.send(message);
             
             log.info("✅ Production Email OTP sent successfully to: {}", email);
-            System.out.println("✅ PRODUCTION Email sent to: " + email + " with OTP: " + otp);
-            System.out.println("🔧 PRODUCTION EMAIL DEBUG END\n");
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
             
         } catch (Exception e) {
-            System.out.println("❌ PRODUCTION EMAIL ERROR DETAILS:");
+            // Debug statement removed for enterprise production
             System.out.println("Error Type: " + e.getClass().getSimpleName());
             System.out.println("Error Message: " + e.getMessage());
             if (e.getCause() != null) {
                 System.out.println("Root Cause: " + e.getCause().getMessage());
             }
-            System.out.println("Stack Trace:");
+            // Debug statement removed for enterprise production
             e.printStackTrace();
-            System.out.println("🔧 PRODUCTION EMAIL ERROR END\n");
+            // Debug statement removed for enterprise production
             
             log.error("❌ Failed to send production email to {}: {}", email, e.getMessage(), e);
             
@@ -137,35 +137,35 @@ public class EmailService {
     private void sendSimulatedEmail(String email, String otp, String emailType) {
         // Enhanced console display for development
         System.out.println("\n" + "=".repeat(80));
-        System.out.println("📧 SIMULATED EMAIL SENT TO: " + email);
-        System.out.println("From: " + fromEmail);
+        // Debug statement removed for enterprise production
+        // Debug statement removed for enterprise production
         
         if ("forgot-password".equals(emailType)) {
-            System.out.println("Subject: Indian Trade Mart - Password Recovery OTP");
+            // Debug statement removed for enterprise production
             System.out.println("\n" + "-".repeat(80));
-            System.out.println("EMAIL CONTENT:");
+            // Debug statement removed for enterprise production
             System.out.println("-".repeat(80));
             System.out.println(buildForgotPasswordEmailContent(otp));
             System.out.println("-".repeat(80));
-            System.out.println("\n🔥🔥🔥 PASSWORD RECOVERY OTP 🔥🔥🔥");
-            System.out.println("🎯 🎯 🎯     YOUR OTP IS: " + otp + "     🎯 🎯 🎯");
-            System.out.println("🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥");
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
         } else {
-            System.out.println("Subject: Indian Trade Mart - OTP Verification");
+            // Debug statement removed for enterprise production
             System.out.println("\n" + "-".repeat(80));
-            System.out.println("EMAIL CONTENT:");
+            // Debug statement removed for enterprise production
             System.out.println("-".repeat(80));
             System.out.println(buildOtpEmailContent(otp));
             System.out.println("-".repeat(80));
-            System.out.println("\n🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥");
-            System.out.println("🎯 🎯 🎯     YOUR OTP IS: " + otp + "     🎯 🎯 🎯");
-            System.out.println("🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥🔥");
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
+            // Debug statement removed for enterprise production
         }
         
-        System.out.println("⏰ Valid for 5 minutes only!");
-        System.out.println("\n💡 To enable real email sending:");
-        System.out.println("1. Configure Gmail SMTP in application.properties");
-        System.out.println("2. Set email.simulation.enabled=false");
+        // Debug statement removed for enterprise production
+        // Debug statement removed for enterprise production
+        // Debug statement removed for enterprise production
+        // Debug statement removed for enterprise production
         System.out.println("=".repeat(80) + "\n");
         
         log.info("📧 Simulated {} email sent to: {} with OTP: {}", emailType, email, otp);
@@ -364,17 +364,18 @@ public class EmailService {
     
     private void sendSimulatedGenericEmail(String to, String subject, String body) {
         System.out.println("\n" + "=".repeat(80));
-        System.out.println("📧 SIMULATED EMAIL SENT TO: " + to);
-        System.out.println("From: " + fromEmail);
-        System.out.println("Subject: " + subject);
+        // Debug statement removed for enterprise production
+        // Debug statement removed for enterprise production
+        // Debug statement removed for enterprise production
         System.out.println("\n" + "-".repeat(80));
-        System.out.println("EMAIL CONTENT:");
+        // Debug statement removed for enterprise production
         System.out.println("-".repeat(80));
-        System.out.println(body);
+        // Debug statement removed for enterprise production
         System.out.println("-".repeat(80));
         System.out.println("=".repeat(80) + "\n");
         
         log.info("📧 Simulated generic email sent to: {} with subject: {}", to, subject);
     }
 }
+
 

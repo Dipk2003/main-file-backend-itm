@@ -7,8 +7,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
-import java.util.Optional;
+import java.util.*;
 import java.util.regex.Pattern;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 @Service
 @RequiredArgsConstructor
@@ -19,6 +21,22 @@ public class SubdomainService {
     
     // Pattern for valid subdomain names
     private static final Pattern SUBDOMAIN_PATTERN = Pattern.compile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$");
+    
+    // Role-to-subdomain mapping as per enterprise architecture
+    private static final Map<String, Set<String>> ROLE_SUBDOMAIN_ACCESS = Map.of(
+        "vendor.example.com", Set.of("ROLE_VENDOR", "ROLE_SUPPLIER", "VENDOR", "SUPPLIER"),
+        "user.example.com", Set.of("ROLE_USER", "ROLE_BUYER", "USER", "BUYER"),
+        "portal.example.com", Set.of("ROLE_EMPLOYEE", "ROLE_HR", "ROLE_SUPPORT", "ROLE_DATA_ENTRY", "HR_MANAGER", "SUPPORT_AGENT"),
+        "admin.example.com", Set.of("ROLE_ADMIN", "ROLE_SUPER_ADMIN", "ADMIN", "SUPER_ADMIN")
+    );
+    
+    // Development subdomain mapping
+    private static final Map<String, Set<String>> DEV_ROLE_SUBDOMAIN_ACCESS = Map.of(
+        "vendor", Set.of("ROLE_VENDOR", "ROLE_SUPPLIER", "VENDOR", "SUPPLIER"),
+        "user", Set.of("ROLE_USER", "ROLE_BUYER", "USER", "BUYER"),
+        "portal", Set.of("ROLE_EMPLOYEE", "ROLE_HR", "ROLE_SUPPORT", "ROLE_DATA_ENTRY", "HR_MANAGER", "SUPPORT_AGENT"),
+        "admin", Set.of("ROLE_ADMIN", "ROLE_SUPER_ADMIN", "ADMIN", "SUPER_ADMIN")
+    );
     
     /**
      * Extract subdomain from HTTP request
@@ -189,6 +207,185 @@ public class SubdomainService {
     }
     
     /**
+     * Get enhanced subdomain context with role validation (Enterprise Security)
+     */
+    public SubdomainContext getEnhancedSubdomainContext(HttpServletRequest request, String userRole) {
+        Optional<String> subdomain = extractSubdomain(request);
+        
+        SubdomainContext context = new SubdomainContext();
+        context.setSubdomain(subdomain.orElse(null));
+        context.setHasSubdomain(subdomain.isPresent());
+        context.setValid(subdomain.map(this::isValidSubdomain).orElse(false));
+        context.setHost(getHostFromRequest(request));
+        context.setConfig(subdomain.flatMap(this::getSubdomainConfig).orElse(null));
+        context.setUserRole(userRole);
+        
+        // Validate role access
+        if (subdomain.isPresent() && StringUtils.hasText(userRole)) {
+            context.setRoleAccessValid(validateRoleAccess(subdomain.get(), userRole, request));
+            
+            // Check enhanced security requirements
+            context.setRequiresEnhancedSecurity(requiresEnhancedSecurity(subdomain.get()));
+            
+            // Check admin time restrictions
+            if (context.isRequiresEnhancedSecurity() && userRole.toUpperCase().contains("ADMIN")) {
+                context.setAdminAccessTimeAllowed(isAdminAccessTimeAllowed());
+            }
+            
+            // Generate appropriate redirect URL if access is denied
+            if (!context.isRoleAccessValid()) {
+                context.setRedirectUrl(generateRedirectUrl(userRole, request));
+            }
+        }
+        
+        log.info("🌐 Enhanced subdomain context: Subdomain={}, Role={}, Access={}, Security={}", 
+            context.getSubdomain(), context.getUserRole(), context.isRoleAccessValid(), context.isRequiresEnhancedSecurity());
+        
+        return context;
+    }
+    
+    /**
+     * Validate user role access to subdomain (Enterprise Security)
+     */
+    public boolean validateRoleAccess(String subdomain, String userRole, HttpServletRequest request) {
+        if (!StringUtils.hasText(subdomain) || !StringUtils.hasText(userRole)) {
+            log.warn("🚫 Role access validation failed - missing subdomain or role");
+            return false;
+        }
+        
+        String host = getHostFromRequest(request);
+        boolean isDevelopment = host != null && (host.startsWith("localhost") || host.startsWith("127.0.0.1"));
+        
+        Set<String> allowedRoles;
+        if (isDevelopment) {
+            allowedRoles = DEV_ROLE_SUBDOMAIN_ACCESS.get(subdomain.toLowerCase());
+        } else {
+            allowedRoles = ROLE_SUBDOMAIN_ACCESS.get(host.toLowerCase());
+        }
+        
+        if (allowedRoles == null) {
+            log.warn("🚫 No access rules defined for subdomain: {}", subdomain);
+            return false;
+        }
+        
+        boolean hasAccess = allowedRoles.contains(userRole.toUpperCase());
+        
+        if (!hasAccess) {
+            log.warn("🚫 Access denied for role '{}' to subdomain '{}'. Allowed roles: {}", 
+                userRole, subdomain, allowedRoles);
+            
+            // Log security event for audit
+            logSecurityEvent("SUBDOMAIN_ACCESS_DENIED", subdomain, userRole, request);
+        } else {
+            log.info("✅ Access granted for role '{}' to subdomain '{}'", userRole, subdomain);
+        }
+        
+        return hasAccess;
+    }
+    
+    /**
+     * Get appropriate subdomain for user role (Auto-redirect logic)
+     */
+    public String getSubdomainForRole(String userRole, boolean isDevelopment) {
+        if (!StringUtils.hasText(userRole)) {
+            return isDevelopment ? "user" : "user.example.com";
+        }
+        
+        String role = userRole.toUpperCase();
+        
+        // Check role and return appropriate subdomain
+        if (role.contains("VENDOR") || role.contains("SUPPLIER")) {
+            return isDevelopment ? "vendor" : "vendor.example.com";
+        } else if (role.contains("ADMIN")) {
+            return isDevelopment ? "admin" : "admin.example.com";
+        } else if (role.contains("HR") || role.contains("SUPPORT") || role.contains("DATA_ENTRY") || role.contains("EMPLOYEE")) {
+            return isDevelopment ? "portal" : "portal.example.com";
+        } else {
+            // Default to user subdomain for USER, BUYER, or unknown roles
+            return isDevelopment ? "user" : "user.example.com";
+        }
+    }
+    
+    /**
+     * Check if subdomain requires enhanced security (Admin/Portal)
+     */
+    public boolean requiresEnhancedSecurity(String subdomain) {
+        if (!StringUtils.hasText(subdomain)) {
+            return false;
+        }
+        
+        String normalizedSubdomain = subdomain.toLowerCase();
+        return normalizedSubdomain.equals("admin") || 
+               normalizedSubdomain.equals("portal") ||
+               normalizedSubdomain.contains("admin.example.com") ||
+               normalizedSubdomain.contains("portal.example.com");
+    }
+    
+    /**
+     * Check if current time allows admin access (Business hours restriction)
+     */
+    public boolean isAdminAccessTimeAllowed() {
+        LocalTime now = LocalTime.now();
+        LocalTime start = LocalTime.of(8, 0);  // 8 AM
+        LocalTime end = LocalTime.of(20, 0);   // 8 PM
+        
+        boolean withinHours = now.isAfter(start) && now.isBefore(end);
+        
+        if (!withinHours) {
+            log.warn("🕐 Admin access attempted outside business hours: {}", now);
+        }
+        
+        return withinHours;
+    }
+    
+    /**
+     * Log security events for audit trail
+     */
+    private void logSecurityEvent(String eventType, String subdomain, String userRole, HttpServletRequest request) {
+        String clientIp = getClientIpAddress(request);
+        String userAgent = request.getHeader("User-Agent");
+        
+        log.warn("🔒 SECURITY EVENT: {} | Subdomain: {} | Role: {} | IP: {} | UserAgent: {}", 
+            eventType, subdomain, userRole, clientIp, userAgent);
+        
+        // TODO: In production, send this to security monitoring system
+        // securityMonitoringService.logEvent(eventType, subdomain, userRole, clientIp, userAgent);
+    }
+    
+    /**
+     * Get client IP address considering proxy headers
+     */
+    private String getClientIpAddress(HttpServletRequest request) {
+        String xForwardedFor = request.getHeader("X-Forwarded-For");
+        if (StringUtils.hasText(xForwardedFor)) {
+            return xForwardedFor.split(",")[0].trim();
+        }
+        
+        String xRealIp = request.getHeader("X-Real-IP");
+        if (StringUtils.hasText(xRealIp)) {
+            return xRealIp.trim();
+        }
+        
+        return request.getRemoteAddr();
+    }
+    
+    /**
+     * Generate redirect URL for role-based routing
+     */
+    public String generateRedirectUrl(String userRole, HttpServletRequest request) {
+        String host = getHostFromRequest(request);
+        boolean isDevelopment = host != null && (host.startsWith("localhost") || host.startsWith("127.0.0.1"));
+        
+        String targetSubdomain = getSubdomainForRole(userRole, isDevelopment);
+        
+        if (isDevelopment) {
+            return String.format("http://%s.localhost:3000", targetSubdomain);
+        } else {
+            return String.format("https://%s", targetSubdomain);
+        }
+    }
+    
+    /**
      * Context information for current subdomain
      */
     public static class SubdomainContext {
@@ -197,6 +394,11 @@ public class SubdomainService {
         private boolean valid;
         private String host;
         private SubdomainProperties.SubdomainConfig config;
+        private boolean roleAccessValid;
+        private String userRole;
+        private boolean requiresEnhancedSecurity;
+        private boolean adminAccessTimeAllowed;
+        private String redirectUrl;
         
         // Getters and setters
         public String getSubdomain() { return subdomain; }
@@ -213,6 +415,21 @@ public class SubdomainService {
         
         public SubdomainProperties.SubdomainConfig getConfig() { return config; }
         public void setConfig(SubdomainProperties.SubdomainConfig config) { this.config = config; }
+        
+        public boolean isRoleAccessValid() { return roleAccessValid; }
+        public void setRoleAccessValid(boolean roleAccessValid) { this.roleAccessValid = roleAccessValid; }
+        
+        public String getUserRole() { return userRole; }
+        public void setUserRole(String userRole) { this.userRole = userRole; }
+        
+        public boolean isRequiresEnhancedSecurity() { return requiresEnhancedSecurity; }
+        public void setRequiresEnhancedSecurity(boolean requiresEnhancedSecurity) { this.requiresEnhancedSecurity = requiresEnhancedSecurity; }
+        
+        public boolean isAdminAccessTimeAllowed() { return adminAccessTimeAllowed; }
+        public void setAdminAccessTimeAllowed(boolean adminAccessTimeAllowed) { this.adminAccessTimeAllowed = adminAccessTimeAllowed; }
+        
+        public String getRedirectUrl() { return redirectUrl; }
+        public void setRedirectUrl(String redirectUrl) { this.redirectUrl = redirectUrl; }
         
         @Override
         public String toString() {

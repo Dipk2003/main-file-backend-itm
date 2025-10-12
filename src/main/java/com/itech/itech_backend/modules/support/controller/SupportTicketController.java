@@ -30,7 +30,7 @@ public class SupportTicketController {
             @RequestParam(required = false) String status,
             @RequestParam(required = false) String priority,
             @RequestParam(required = false) String search) {
-        System.out.println("🔍 Fetching support tickets with filters - Status: " + status + ", Priority: " + priority);
+        // Debug statement removed for enterprise production
         List<SupportTicket> tickets = supportTicketService.getFilteredSupportTickets(status, priority, search);
         System.out.println("📋 Found " + tickets.size() + " support tickets");
         return ResponseEntity.ok(tickets);
@@ -46,7 +46,7 @@ public class SupportTicketController {
     public ResponseEntity<SupportTicket> updateSupportTicket(
             @PathVariable Long id, 
             @RequestBody Map<String, Object> updates) {
-        System.out.println("🔄 Updating ticket " + id + " with: " + updates);
+        // Debug statement removed for enterprise production
         SupportTicket updatedTicket = supportTicketService.updateSupportTicket(id, updates);
         return ResponseEntity.ok(updatedTicket);
     }
@@ -67,4 +67,5 @@ public class SupportTicketController {
         return ResponseEntity.ok(stats);
     }
 }
+
 

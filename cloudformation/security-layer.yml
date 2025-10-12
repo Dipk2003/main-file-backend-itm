@@ -1,0 +1,448 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'IndianTradeMart Security Layer - WAF, Security Headers, Rate Limiting, and Monitoring'
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Environment name
+    
+  ProjectName:
+    Type: String
+    Default: indiantrademart
+    Description: Project name for resource naming
+    
+  LoadBalancerArn:
+    Type: String
+    Description: ARN of the Application Load Balancer to protect
+    
+  AllowedCIDRs:
+    Type: CommaDelimitedList
+    Default: "0.0.0.0/0"
+    Description: List of CIDR blocks allowed to access the application
+    
+  RateLimitPerMinute:
+    Type: Number
+    Default: 2000
+    Description: Rate limit per IP per minute for staging/prod
+    
+  AdminAllowedIPs:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: IP addresses allowed to access admin endpoints
+
+Resources:
+  # =============================================================================
+  # AWS WAF (Web Application Firewall)
+  # =============================================================================
+  WebACL:
+    Type: AWS::WAFv2::WebACL
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-waf'
+      Scope: REGIONAL
+      DefaultAction:
+        Allow: {}
+      Description: !Sub 'WAF for ${ProjectName} ${Environment} environment'
+      
+      Rules:
+        # Rate limiting rule
+        - Name: RateLimitRule
+          Priority: 1
+          Statement:
+            RateBasedStatement:
+              Limit: !Ref RateLimitPerMinute
+              AggregateKeyType: IP
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: !Sub '${ProjectName}-${Environment}-RateLimit'
+            
+        # SQL Injection protection
+        - Name: SQLInjectionRule
+          Priority: 2
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesSQLiRuleSet
+          OverrideAction:
+            None: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: !Sub '${ProjectName}-${Environment}-SQLInjection'
+            
+        # Cross-site scripting protection
+        - Name: XSSRule
+          Priority: 3
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesCommonRuleSet
+          OverrideAction:
+            None: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: !Sub '${ProjectName}-${Environment}-XSS'
+            
+        # Known bad inputs protection
+        - Name: KnownBadInputsRule
+          Priority: 4
+          Statement:
+            ManagedRuleGroupStatement:
+              VendorName: AWS
+              Name: AWSManagedRulesKnownBadInputsRuleSet
+          OverrideAction:
+            None: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: !Sub '${ProjectName}-${Environment}-BadInputs'
+            
+        # Geographic restriction (if needed)
+        - Name: GeoBlockRule
+          Priority: 5
+          Statement:
+            GeoMatchStatement:
+              CountryCodes: 
+                - CN  # Block China
+                - RU  # Block Russia
+                - KP  # Block North Korea
+          Action:
+            Block: {}
+          VisibilityConfig:
+            SampledRequestsEnabled: true
+            CloudWatchMetricsEnabled: true
+            MetricName: !Sub '${ProjectName}-${Environment}-GeoBlock'
+            
+        # Admin endpoint protection
+        - !If
+          - HasAdminIPs
+          - Name: AdminEndpointRule
+            Priority: 6
+            Statement:
+              AndStatement:
+                Statements:
+                  - ByteMatchStatement:
+                      FieldToMatch:
+                        UriPath: {}
+                      SearchString: '/admin'
+                      TextTransformations:
+                        - Type: LOWERCASE
+                          Priority: 0
+                  - NotStatement:
+                      Statement:
+                        IPSetReferenceStatement:
+                          Arn: !GetAtt AdminIPSet.Arn
+            Action:
+              Block: {}
+            VisibilityConfig:
+              SampledRequestsEnabled: true
+              CloudWatchMetricsEnabled: true
+              MetricName: !Sub '${ProjectName}-${Environment}-AdminBlock'
+          - !Ref AWS::NoValue
+            
+      VisibilityConfig:
+        SampledRequestsEnabled: true
+        CloudWatchMetricsEnabled: true
+        MetricName: !Sub '${ProjectName}-${Environment}-WAF'
+        
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-${Environment}-waf'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # IP Set for admin access
+  AdminIPSet:
+    Type: AWS::WAFv2::IPSet
+    Condition: HasAdminIPs
+    Properties:
+      Name: !Sub '${ProjectName}-${Environment}-admin-ips'
+      Scope: REGIONAL
+      IPAddressVersion: IPV4
+      Addresses: !Ref AdminAllowedIPs
+      Description: Allowed IP addresses for admin endpoints
+
+  # Associate WAF with Load Balancer
+  WebACLAssociation:
+    Type: AWS::WAFv2::WebACLAssociation
+    Properties:
+      ResourceArn: !Ref LoadBalancerArn
+      WebACLArn: !GetAtt WebACL.Arn
+
+  # =============================================================================
+  # Security Headers Lambda@Edge Function
+  # =============================================================================
+  SecurityHeadersRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-security-headers-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service:
+                - lambda.amazonaws.com
+                - edgelambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  SecurityHeadersFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub '${ProjectName}-${Environment}-security-headers'
+      Runtime: python3.9
+      Handler: index.lambda_handler
+      Role: !GetAtt SecurityHeadersRole.Arn
+      Code:
+        ZipFile: |
+          import json
+          
+          def lambda_handler(event, context):
+              request = event['Records'][0]['cf']['request']
+              response = event['Records'][0]['cf']['response']
+              headers = response['headers']
+              
+              # Security headers
+              headers['strict-transport-security'] = [{
+                  'key': 'Strict-Transport-Security',
+                  'value': 'max-age=31536000; includeSubDomains; preload'
+              }]
+              
+              headers['content-security-policy'] = [{
+                  'key': 'Content-Security-Policy',
+                  'value': "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://api.razorpay.com; frame-ancestors 'none'"
+              }]
+              
+              headers['x-content-type-options'] = [{
+                  'key': 'X-Content-Type-Options',
+                  'value': 'nosniff'
+              }]
+              
+              headers['x-frame-options'] = [{
+                  'key': 'X-Frame-Options',
+                  'value': 'DENY'
+              }]
+              
+              headers['x-xss-protection'] = [{
+                  'key': 'X-XSS-Protection',
+                  'value': '1; mode=block'
+              }]
+              
+              headers['referrer-policy'] = [{
+                  'key': 'Referrer-Policy',
+                  'value': 'strict-origin-when-cross-origin'
+              }]
+              
+              headers['permissions-policy'] = [{
+                  'key': 'Permissions-Policy',
+                  'value': 'geolocation=(), microphone=(), camera=(), payment=()'
+              }]
+              
+              # Remove server information
+              if 'server' in headers:
+                  del headers['server']
+              
+              return response
+      Description: Lambda function to add security headers
+      Timeout: 5
+
+  # =============================================================================
+  # CloudWatch Alarms for Security Monitoring
+  # =============================================================================
+  HighRequestVolumeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-high-request-volume'
+      AlarmDescription: Alert when request volume is unusually high
+      MetricName: !Sub '${ProjectName}-${Environment}-WAF'
+      Namespace: AWS/WAFV2
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 10000
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref SecurityAlarmTopic
+      TreatMissingData: notBreaching
+
+  RateLimitTriggeredAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-rate-limit-triggered'
+      AlarmDescription: Alert when rate limiting is triggered frequently
+      MetricName: !Sub '${ProjectName}-${Environment}-RateLimit'
+      Namespace: AWS/WAFV2
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 100
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref SecurityAlarmTopic
+      TreatMissingData: notBreaching
+
+  SQLInjectionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-sql-injection-detected'
+      AlarmDescription: Alert when SQL injection attempts are detected
+      MetricName: !Sub '${ProjectName}-${Environment}-SQLInjection'
+      Namespace: AWS/WAFV2
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref SecurityAlarmTopic
+      TreatMissingData: notBreaching
+
+  # =============================================================================
+  # SNS Topic for Security Alerts
+  # =============================================================================
+  SecurityAlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub '${ProjectName}-${Environment}-security-alerts'
+      DisplayName: Security Alerts for IndianTradeMart
+      KmsMasterKeyId: alias/aws/sns
+
+  # =============================================================================
+  # GuardDuty (if enabled)
+  # =============================================================================
+  GuardDutyDetector:
+    Type: AWS::GuardDuty::Detector
+    Condition: IsProduction
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+      DataSources:
+        S3Logs:
+          Enable: true
+        KubernetesConfiguration:
+          AuditLogs:
+            Enable: true
+        MalwareProtection:
+          ScanEc2InstanceWithFindings:
+            EbsVolumes: true
+
+  # =============================================================================
+  # Systems Manager Session Manager Configuration
+  # =============================================================================
+  SessionManagerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${ProjectName}-${Environment}-session-manager-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: SessionManagerLogging
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - logs:DescribeLogStreams
+                Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/sessionmanager/*'
+
+  SessionManagerDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Session
+      DocumentFormat: JSON
+      Name: !Sub '${ProjectName}-${Environment}-SessionManagerRunShell'
+      Content:
+        schemaVersion: '1.0'
+        description: Document to hold regional settings for Session Manager
+        sessionType: Standard_Stream
+        inputs:
+          s3BucketName: !If [IsProduction, !Ref SessionManagerLogsBucket, !Ref AWS::NoValue]
+          s3KeyPrefix: session-logs/
+          s3EncryptionEnabled: true
+          cloudWatchLogGroupName: !Ref SessionManagerLogsGroup
+          cloudWatchEncryptionEnabled: true
+          kmsKeyId: alias/aws/logs
+
+  SessionManagerLogsGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/sessionmanager/${ProjectName}-${Environment}'
+      RetentionInDays: !If [IsProduction, 90, 7]
+
+  SessionManagerLogsBucket:
+    Type: AWS::S3::Bucket
+    Condition: IsProduction
+    Properties:
+      BucketName: !Sub '${ProjectName}-${Environment}-session-logs-${AWS::AccountId}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldLogs
+            Status: Enabled
+            ExpirationInDays: 90
+
+Conditions:
+  IsProduction: !Equals [!Ref Environment, prod]
+  HasAdminIPs: !Not [!Equals [!Join ['', !Ref AdminAllowedIPs], '']]
+
+Outputs:
+  WebACLArn:
+    Description: ARN of the WAF Web ACL
+    Value: !GetAtt WebACL.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-WebACL-ARN'
+
+  WebACLId:
+    Description: ID of the WAF Web ACL
+    Value: !Ref WebACL
+    Export:
+      Name: !Sub '${AWS::StackName}-WebACL-ID'
+
+  SecurityHeadersFunctionArn:
+    Description: ARN of the security headers Lambda function
+    Value: !GetAtt SecurityHeadersFunction.Arn
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityHeaders-ARN'
+
+  SecurityAlarmTopicArn:
+    Description: ARN of the security alarms SNS topic
+    Value: !Ref SecurityAlarmTopic
+    Export:
+      Name: !Sub '${AWS::StackName}-SecurityAlarms-Topic'
+
+  GuardDutyDetectorId:
+    Condition: IsProduction
+    Description: GuardDuty detector ID
+    Value: !Ref GuardDutyDetector
+    Export:
+      Name: !Sub '${AWS::StackName}-GuardDuty-Detector'
+
+  SessionManagerLogsGroup:
+    Description: CloudWatch log group for Session Manager
+    Value: !Ref SessionManagerLogsGroup
+    Export:
+      Name: !Sub '${AWS::StackName}-SessionManager-LogGroup'

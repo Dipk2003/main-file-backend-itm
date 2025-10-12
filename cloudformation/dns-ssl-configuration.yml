@@ -1,0 +1,476 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'IndianTradeMart DNS and SSL Configuration - Route53, ACM, and Domain Management'
+
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, staging, prod]
+    Description: Environment name
+    
+  ProjectName:
+    Type: String
+    Default: indiantrademart
+    Description: Project name for resource naming
+    
+  DomainName:
+    Type: String
+    Description: Root domain name (e.g., indiantrademart.com)
+    
+  HostedZoneId:
+    Type: String
+    Description: Route53 Hosted Zone ID (leave empty to create new zone)
+    Default: ""
+    
+  CloudFrontDistributionDomainName:
+    Type: String
+    Description: CloudFront distribution domain name
+    Default: ""
+    
+  CloudFrontDistributionHostedZoneId:
+    Type: String
+    Description: CloudFront distribution hosted zone ID
+    Default: ""
+    
+  LoadBalancerDNSName:
+    Type: String
+    Description: Application Load Balancer DNS name
+    Default: ""
+    
+  LoadBalancerHostedZoneId:
+    Type: String
+    Description: Application Load Balancer hosted zone ID
+    Default: ""
+
+Resources:
+  # =============================================================================
+  # Route53 Hosted Zone (if not provided)
+  # =============================================================================
+  HostedZone:
+    Type: AWS::Route53::HostedZone
+    Condition: CreateHostedZone
+    Properties:
+      Name: !Ref DomainName
+      HostedZoneConfig:
+        Comment: !Sub 'Hosted zone for ${DomainName} - ${Environment} environment'
+      HostedZoneTags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-${Environment}-hosted-zone'
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Project
+          Value: !Ref ProjectName
+
+  # =============================================================================
+  # SSL Certificates (ACM)
+  # =============================================================================
+  
+  # Primary certificate for CloudFront (must be in us-east-1)
+  CloudFrontSSLCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !If [IsProduction, !Ref DomainName, !Sub '${Environment}.${DomainName}']
+      SubjectAlternativeNames:
+        - !If [IsProduction, !Sub 'www.${DomainName}', !Sub 'www.${Environment}.${DomainName}']
+        - !If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']
+        - !If [IsProduction, !Sub 'admin.${DomainName}', !Sub 'admin-${Environment}.${DomainName}']
+        - !If [IsProduction, !Sub 'cdn.${DomainName}', !Sub 'cdn-${Environment}.${DomainName}']
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !If [IsProduction, !Ref DomainName, !Sub '${Environment}.${DomainName}']
+          HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+        - DomainName: !If [IsProduction, !Sub 'www.${DomainName}', !Sub 'www.${Environment}.${DomainName}']
+          HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+        - DomainName: !If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']
+          HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+        - DomainName: !If [IsProduction, !Sub 'admin.${DomainName}', !Sub 'admin-${Environment}.${DomainName}']
+          HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+        - DomainName: !If [IsProduction, !Sub 'cdn.${DomainName}', !Sub 'cdn-${Environment}.${DomainName}']
+          HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-${Environment}-cloudfront-certificate'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # Regional certificate for ALB
+  RegionalSSLCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']
+      SubjectAlternativeNames:
+        - !If [IsProduction, !Sub 'backend.${DomainName}', !Sub 'backend-${Environment}.${DomainName}']
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']
+          HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+        - DomainName: !If [IsProduction, !Sub 'backend.${DomainName}', !Sub 'backend-${Environment}.${DomainName}']
+          HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-${Environment}-regional-certificate'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # =============================================================================
+  # DNS Records
+  # =============================================================================
+
+  # Root domain A record (production only)
+  RootDomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: IsProduction
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget:
+        DNSName: !Ref CloudFrontDistributionDomainName
+        HostedZoneId: !Ref CloudFrontDistributionHostedZoneId
+        EvaluateTargetHealth: false
+
+  # WWW subdomain A record
+  WWWDomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasCloudFront
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !If [IsProduction, !Sub 'www.${DomainName}', !Sub 'www.${Environment}.${DomainName}']
+      Type: A
+      AliasTarget:
+        DNSName: !Ref CloudFrontDistributionDomainName
+        HostedZoneId: !Ref CloudFrontDistributionHostedZoneId
+        EvaluateTargetHealth: false
+
+  # API subdomain A record (points to ALB directly)
+  APIDomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasLoadBalancer
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']
+      Type: A
+      AliasTarget:
+        DNSName: !Ref LoadBalancerDNSName
+        HostedZoneId: !Ref LoadBalancerHostedZoneId
+        EvaluateTargetHealth: true
+
+  # Backend subdomain A record (alternative API endpoint)
+  BackendDomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasLoadBalancer
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !If [IsProduction, !Sub 'backend.${DomainName}', !Sub 'backend-${Environment}.${DomainName}']
+      Type: A
+      AliasTarget:
+        DNSName: !Ref LoadBalancerDNSName
+        HostedZoneId: !Ref LoadBalancerHostedZoneId
+        EvaluateTargetHealth: true
+
+  # Admin subdomain A record (for admin panel)
+  AdminDomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasCloudFront
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !If [IsProduction, !Sub 'admin.${DomainName}', !Sub 'admin-${Environment}.${DomainName}']
+      Type: A
+      AliasTarget:
+        DNSName: !Ref CloudFrontDistributionDomainName
+        HostedZoneId: !Ref CloudFrontDistributionHostedZoneId
+        EvaluateTargetHealth: false
+
+  # CDN subdomain A record
+  CDNDomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: HasCloudFront
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !If [IsProduction, !Sub 'cdn.${DomainName}', !Sub 'cdn-${Environment}.${DomainName}']
+      Type: A
+      AliasTarget:
+        DNSName: !Ref CloudFrontDistributionDomainName
+        HostedZoneId: !Ref CloudFrontDistributionHostedZoneId
+        EvaluateTargetHealth: false
+
+  # =============================================================================
+  # Environment-specific DNS Records
+  # =============================================================================
+
+  # Environment subdomain (staging/dev)
+  EnvironmentDomainRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: IsNonProduction
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !Sub '${Environment}.${DomainName}'
+      Type: A
+      AliasTarget:
+        DNSName: !If [HasCloudFront, !Ref CloudFrontDistributionDomainName, !Ref LoadBalancerDNSName]
+        HostedZoneId: !If [HasCloudFront, !Ref CloudFrontDistributionHostedZoneId, !Ref LoadBalancerHostedZoneId]
+        EvaluateTargetHealth: false
+
+  # =============================================================================
+  # Health Checks
+  # =============================================================================
+
+  # Health check for API endpoint
+  APIHealthCheck:
+    Type: AWS::Route53::HealthCheck
+    Condition: IsProduction
+    Properties:
+      Type: HTTPS
+      ResourcePath: /actuator/health
+      FullyQualifiedDomainName: !If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']
+      Port: 443
+      RequestInterval: 30
+      FailureThreshold: 3
+      CloudWatchAlarmRegion: !Ref AWS::Region
+      AlarmIdentifier:
+        Name: !Sub '${ProjectName}-${Environment}-api-health-check'
+        Region: !Ref AWS::Region
+      InsufficientDataHealthStatus: Failure
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-${Environment}-api-health-check'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # =============================================================================
+  # CloudWatch Alarms for DNS Health
+  # =============================================================================
+  
+  DNSHealthCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsProduction
+    Properties:
+      AlarmName: !Sub '${ProjectName}-${Environment}-dns-health-check-failed'
+      AlarmDescription: DNS health check failed for API endpoint
+      MetricName: HealthCheckStatus
+      Namespace: AWS/Route53
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      Dimensions:
+        - Name: HealthCheckId
+          Value: !Ref APIHealthCheck
+      TreatMissingData: breaching
+
+  # =============================================================================
+  # SES Domain Verification (for email sending)
+  # =============================================================================
+
+  # SES Domain Identity
+  SESDomainIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: !Ref DomainName
+      DkimSigningAttributes:
+        NextSigningKeyLength: RSA_2048_BIT
+      MailFromAttributes:
+        MailFromDomain: !Sub 'mail.${DomainName}'
+        BehaviorOnMXFailure: UseDefaultValue
+      Tags:
+        - Key: Name
+          Value: !Sub '${ProjectName}-${Environment}-ses-domain'
+        - Key: Environment
+          Value: !Ref Environment
+
+  # DKIM DNS Records (automatically managed by SES)
+  # These will be created automatically when you verify the domain in SES
+
+  # SPF Record
+  SPFRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !Ref DomainName
+      Type: TXT
+      TTL: 300
+      ResourceRecords:
+        - '"v=spf1 include:amazonses.com ~all"'
+
+  # DMARC Record
+  DMARCRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !Sub '_dmarc.${DomainName}'
+      Type: TXT
+      TTL: 300
+      ResourceRecords:
+        - !If [IsProduction, '"v=DMARC1; p=quarantine; rua=mailto:dmarc@indiantrademart.com"', '"v=DMARC1; p=none; rua=mailto:dmarc@indiantrademart.com"']
+
+  # MX Record for mail subdomain
+  MailMXRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !Sub 'mail.${DomainName}'
+      Type: MX
+      TTL: 300
+      ResourceRecords:
+        - '10 feedback-smtp.ap-south-1.amazonses.com'
+
+  # =============================================================================
+  # CAA Records (Certificate Authority Authorization)
+  # =============================================================================
+
+  CAARecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+      Name: !Ref DomainName
+      Type: CAA
+      TTL: 300
+      ResourceRecords:
+        - '0 issue "amazon.com"'
+        - '0 issue "amazontrust.com"'
+        - '0 issue "awstrust.com"'
+        - '0 issue "amazonaws.com"'
+        - '0 iodef "mailto:security@indiantrademart.com"'
+
+  # =============================================================================
+  # Domain Monitoring
+  # =============================================================================
+
+  # CloudWatch Dashboard for DNS metrics
+  DNSDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub '${ProjectName}-${Environment}-dns-monitoring'
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "metric",
+              "x": 0,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/Route53", "QueryCount", "HostedZoneId", "${HostedZone}" ]
+                ],
+                "period": 300,
+                "stat": "Sum",
+                "region": "us-east-1",
+                "title": "DNS Query Count"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12,
+              "y": 0,
+              "width": 12,
+              "height": 6,
+              "properties": {
+                "metrics": [
+                  [ "AWS/Route53", "HealthCheckStatus", "HealthCheckId", "${APIHealthCheck}" ]
+                ],
+                "period": 60,
+                "stat": "Minimum",
+                "region": "${AWS::Region}",
+                "title": "Health Check Status"
+              }
+            }
+          ]
+        }
+
+Conditions:
+  CreateHostedZone: !Equals [!Ref HostedZoneId, '']
+  IsProduction: !Equals [!Ref Environment, prod]
+  IsNonProduction: !Not [!Equals [!Ref Environment, prod]]
+  HasCloudFront: !Not [!Equals [!Ref CloudFrontDistributionDomainName, '']]
+  HasLoadBalancer: !Not [!Equals [!Ref LoadBalancerDNSName, '']]
+
+Outputs:
+  # Hosted Zone Information
+  HostedZoneId:
+    Description: Route53 Hosted Zone ID
+    Value: !If [CreateHostedZone, !Ref HostedZone, !Ref HostedZoneId]
+    Export:
+      Name: !Sub '${AWS::StackName}-HostedZone-ID'
+
+  HostedZoneNameServers:
+    Description: Route53 Hosted Zone Name Servers
+    Condition: CreateHostedZone
+    Value: !Join [',', !GetAtt HostedZone.NameServers]
+    Export:
+      Name: !Sub '${AWS::StackName}-NameServers'
+
+  # SSL Certificate ARNs
+  CloudFrontCertificateArn:
+    Description: CloudFront SSL Certificate ARN (us-east-1)
+    Value: !Ref CloudFrontSSLCertificate
+    Export:
+      Name: !Sub '${AWS::StackName}-CloudFront-Certificate-ARN'
+
+  RegionalCertificateArn:
+    Description: Regional SSL Certificate ARN
+    Value: !Ref RegionalSSLCertificate
+    Export:
+      Name: !Sub '${AWS::StackName}-Regional-Certificate-ARN'
+
+  # Domain Names
+  RootDomain:
+    Description: Root domain name
+    Value: !If [IsProduction, !Ref DomainName, !Sub '${Environment}.${DomainName}']
+    Export:
+      Name: !Sub '${AWS::StackName}-Root-Domain'
+
+  APIDomain:
+    Description: API domain name
+    Value: !If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']
+    Export:
+      Name: !Sub '${AWS::StackName}-API-Domain'
+
+  AdminDomain:
+    Description: Admin domain name
+    Value: !If [IsProduction, !Sub 'admin.${DomainName}', !Sub 'admin-${Environment}.${DomainName}']
+    Export:
+      Name: !Sub '${AWS::StackName}-Admin-Domain'
+
+  CDNDomain:
+    Description: CDN domain name
+    Value: !If [IsProduction, !Sub 'cdn.${DomainName}', !Sub 'cdn-${Environment}.${DomainName}']
+    Export:
+      Name: !Sub '${AWS::StackName}-CDN-Domain'
+
+  # SES Configuration
+  SESDomainIdentityArn:
+    Description: SES Domain Identity ARN
+    Value: !GetAtt SESDomainIdentity.DkimDNSTokenValue1
+    Export:
+      Name: !Sub '${AWS::StackName}-SES-Domain-ARN'
+
+  # Health Check
+  APIHealthCheckId:
+    Description: API Health Check ID
+    Condition: IsProduction
+    Value: !Ref APIHealthCheck
+    Export:
+      Name: !Sub '${AWS::StackName}-API-HealthCheck-ID'
+
+  # DNS Dashboard
+  DNSDashboardURL:
+    Description: DNS Monitoring Dashboard URL
+    Value: !Sub 'https://console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${ProjectName}-${Environment}-dns-monitoring'
+    Export:
+      Name: !Sub '${AWS::StackName}-DNS-Dashboard-URL'
+
+  # Configuration Summary
+  DNSConfiguration:
+    Description: DNS Configuration Summary
+    Value: !Sub |
+      Environment: ${Environment}
+      Root Domain: ${DomainName}
+      API Endpoint: ${!If [IsProduction, !Sub 'api.${DomainName}', !Sub 'api-${Environment}.${DomainName}']}
+      Admin Panel: ${!If [IsProduction, !Sub 'admin.${DomainName}', !Sub 'admin-${Environment}.${DomainName}']}
+      CDN: ${!If [IsProduction, !Sub 'cdn.${DomainName}', !Sub 'cdn-${Environment}.${DomainName}']}
+      SSL: Enabled via ACM
+      Health Check: ${!If [IsProduction, 'Enabled', 'Disabled']}
+    Export:
+      Name: !Sub '${AWS::StackName}-DNS-Config-Summary'

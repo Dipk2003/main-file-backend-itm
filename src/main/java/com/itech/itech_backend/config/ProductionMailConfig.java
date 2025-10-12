@@ -1,63 +1,62 @@
 package com.itech.itech_backend.config;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
-import org.springframework.context.annotation.Profile;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 import lombok.extern.slf4j.Slf4j;
+import javax.annotation.PostConstruct;
 
 import java.util.Properties;
 
 @Configuration
-@Profile("production")
 @Slf4j
 public class ProductionMailConfig {
 
-    @Value("${spring.mail.host:smtp.gmail.com}")
-    private String host;
-
-    @Value("${spring.mail.port:587}")
-    private int port;
-
-    @Value("${spring.mail.username}")
-    private String username;
-
-    @Value("${spring.mail.password}")
-    private String password;
+    @PostConstruct
+    public void init() {
+        log.info("🚀 ProductionMailConfig INITIALIZED in profile: {}", System.getProperty("spring.profiles.active"));
+        log.info("📧 Environment SMTP_USERNAME: {}", System.getenv("SMTP_USERNAME"));
+        log.info("🔐 Environment SMTP_PASSWORD exists: {}", System.getenv("SMTP_PASSWORD") != null);
+    }
 
     @Bean(name = "javaMailSender")
     @Primary
     public JavaMailSender javaMailSender() {
-        // Read directly from environment variables first, fallback to properties
+        log.info("🚀 CREATING CUSTOM JavaMailSender BEAN");
+        
+        // Force reading from environment variables
         String envUsername = System.getenv("SMTP_USERNAME");
         String envPassword = System.getenv("SMTP_PASSWORD");
         
-        String finalUsername = (envUsername != null && !envUsername.trim().isEmpty()) ? envUsername : username;
-        String finalPassword = (envPassword != null && !envPassword.trim().isEmpty()) ? envPassword : password;
+        // Fallback values - these should NOT be used in production
+        String fallbackUsername = System.getProperty("spring.mail.username", "your-email@gmail.com");
+        String fallbackPassword = System.getProperty("spring.mail.password", "your-password");
         
-        log.info("🚀 PRODUCTION MAIL CONFIG LOADING...");
-        log.info("📧 MAIL CONFIG DEBUG:");
-        log.info("🔧 Host: {}", host);
-        log.info("🔧 Port: {}", port);
-        log.info("🔧 Username from @Value: {}", username);
-        log.info("🔧 Username from ENV: {}", envUsername);
-        log.info("🔧 Final Username: {}", finalUsername);
-        log.info("🔧 Password from @Value provided: {}", password != null && !password.isEmpty());
-        log.info("🔧 Password from ENV provided: {}", envPassword != null && !envPassword.isEmpty());
-        log.info("🔧 Profile: production");
-        log.info("🔧 This bean should take precedence!");
+        String finalUsername = (envUsername != null && !envUsername.trim().isEmpty()) ? envUsername : fallbackUsername;
+        String finalPassword = (envPassword != null && !envPassword.trim().isEmpty()) ? envPassword : fallbackPassword;
+        
+        log.error("📧 CRITICAL: SMTP Configuration Debug");
+        log.error("🔧 Environment SMTP_USERNAME: '{}'", envUsername);
+        log.error("🔧 Environment SMTP_PASSWORD provided: {}", envPassword != null && !envPassword.isEmpty());
+        log.error("🔧 Fallback Username: '{}'", fallbackUsername);
+        log.error("🔧 FINAL USERNAME BEING USED: '{}'", finalUsername);
+        log.error("🔧 FINAL PASSWORD PROVIDED: {}", finalPassword != null && !finalPassword.isEmpty());
+        
+        if ("your-email@gmail.com".equals(finalUsername)) {
+            log.error("❌ CRITICAL ERROR: Using fallback email address! Environment variables not loaded!");
+            log.error("❌ This will cause authentication failure!");
+        } else {
+            log.info("✅ SUCCESS: Using environment variable for SMTP username");
+        }
 
         JavaMailSenderImpl mailSender = new JavaMailSenderImpl();
-        mailSender.setHost(host);
-        mailSender.setPort(port);
+        mailSender.setHost("smtp.gmail.com");
+        mailSender.setPort(587);
         mailSender.setUsername(finalUsername);
         mailSender.setPassword(finalPassword);
         
-        log.info("✅ PRODUCTION MAIL CONFIG - JavaMailSender configured with final username: '{}'", finalUsername);
-
         Properties props = mailSender.getJavaMailProperties();
         props.put("mail.transport.protocol", "smtp");
         props.put("mail.smtp.auth", "true");
@@ -66,16 +65,14 @@ public class ProductionMailConfig {
         props.put("mail.smtp.ssl.protocols", "TLSv1.2");
         props.put("mail.debug", "true");
         
-        // Add additional timeout and connection settings for production
+        // Connection settings
         props.put("mail.smtp.connectiontimeout", "30000");
         props.put("mail.smtp.timeout", "30000");
         props.put("mail.smtp.writetimeout", "30000");
-        
-        // Production-specific settings for Render
         props.put("mail.smtp.ssl.trust", "smtp.gmail.com");
         props.put("mail.smtp.ssl.checkserveridentity", "true");
-
-        // Debug statement removed for enterprise production
+        
+        log.error("✅ CUSTOM JavaMailSender CREATED with username: '{}'", finalUsername);
         return mailSender;
     }
 }
